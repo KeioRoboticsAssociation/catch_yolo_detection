@@ -1,0 +1,13 @@
+train: ../train/images
+val: ../valid/images
+test: ../test/images
+
+nc: 10
+names: ['apolo1', 'apolo2', 'bananachoco1', 'bananachoco2', 'chocobaby1', 'chocobaby2', 'coffeebeat1', 'coffeebeat2', 'marble1', 'marble2']
+
+roboflow:
+  workspace: colorlabeling
+  project: catch-nb7in
+  version: 4
+  license: CC BY 4.0
+  url: https://universe.roboflow.com/colorlabeling/catch-nb7in/dataset/4
