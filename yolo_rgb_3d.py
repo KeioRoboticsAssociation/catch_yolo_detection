@@ -1,4 +1,9 @@
-# main.py
+# yolo_rgb_3d.py
+"""
+webカメラ等で得られたRGB画像から、YOLOを使って物体を認識し、
+バウンディングボックスの中心点の3D座標を計算する。
+光線が水平面と交差する点を求める。
+"""
 import cv2
 import numpy as np
 import os
@@ -14,25 +19,58 @@ YOLO_MODEL = "best.pt"  # runs/detect/train/weights/best.ptと同じ
 CONF_THRES = 0.5              # 検出信頼度の閾値
 IMG_THRES = 640               # 画像サイズ（YOLOv8のデフォルトは640x640）
 MARKER_SIZE_MM = 70.0         # 印刷したArUco一辺の実長(mm)
-CALIB_FILE = "calib_cam.npz"  # np.savezでK,distを保存したファイル
+# CALIB_FILE = "calib_cam.npz"  # np.savezでK,distを保存したファイル
 
-def load_intrinsics(calib_file):
+# def load_intrinsics(calib_file):
+#     """
+#     npz から K と dist を読む。なければ例外を投げる。 
+#     """
+#     if not os.path.exists(calib_file):
+#         raise FileNotFoundError(
+#             f"{calib_file} がありません。カメラキャリブレーションを実行して "
+#             "K(3x3) と dist を np.savez してください。例: np.savez('calib_cam.npz', K=K, dist=dist)"
+#         )
+#     data = np.load(calib_file)
+#     K = data["K"].astype(float)
+#     dist = data["dist"].astype(float)
+#     # K から fx, fy, cx, cy を確認（ログ用）
+#     fx, fy = K[0,0], K[1,1]
+#     cx, cy = K[0,2], K[1,2]
+#     print(f"[Intrinsics] fx={fx:.2f}, fy={fy:.2f}, cx={cx:.2f}, cy={cy:.2f}")
+#     return K, dist
+
+def R_wc_from_ypr(yaw, pitch, roll=0.0):
     """
-    npz から K と dist を読む。なければ例外を投げる。 
+    世界座標: zが上（重力と逆向きが+）、xが前、yが左とする（右手系）
+    
+    Parameters:
+        yaw: 世界z軸回り（左を+）。左右の"首振り"
+        pitch: 世界x軸回り（下向きを+）。上下の"うなずき"
+        roll: 世界z軸回り（時計回りを+）。"ひねり" ※必要なければ0
+        
+    「世界→カメラ」の回転R_wcを以下で近似する:
+        R_wc = R_x(pitch) @ R_z(yaw) @ R_z(roll)
+    
+    ※IMU等でR_wcが直接得られるならそれを使うのが確実
     """
-    if not os.path.exists(calib_file):
-        raise FileNotFoundError(
-            f"{calib_file} がありません。カメラキャリブレーションを実行して "
-            "K(3x3) と dist を np.savez してください。例: np.savez('calib_cam.npz', K=K, dist=dist)"
-        )
-    data = np.load(calib_file)
-    K = data["K"].astype(float)
-    dist = data["dist"].astype(float)
-    # K から fx, fy, cx, cy を確認（ログ用）
-    fx, fy = K[0,0], K[1,1]
-    cx, cy = K[0,2], K[1,2]
-    print(f"[Intrinsics] fx={fx:.2f}, fy={fy:.2f}, cx={cx:.2f}, cy={cy:.2f}")
-    return K, dist
+    cz, sz = np.cos(yaw), np.sin(yaw)
+    cx, sx = np.cos(pitch), np.sin(pitch)
+    cr, sr = np.cos(roll), np.sin(roll)
+    
+    Rz_yaw = np.array([[cz, -sz, 0],
+                       [sz,  cz, 0],
+                       [0,    0, 1]])
+    
+    Rx_pitch = np.array([[1,  0,   0],
+                         [0, cx, -sx],
+                         [0, sx,  cx]])
+
+    Rz_roll = np.array([[cr, -sr, 0],
+                        [sr,  cr, 0],
+                        [ 0,   0, 1]])
+
+    R_wc = Rx_pitch @ Rz_yaw @ Rz_roll
+    return R_wc
 
 def intersect_pixel_with_horizontal_plane(u, v, K, R_wc, delta_h):
     """
@@ -70,39 +108,6 @@ def intersect_pixel_with_horizontal_plane(u, v, K, R_wc, delta_h):
     # 4) 交点（カメラ座標系）
     X_cam = t * d
     return X_cam
-
-def R_wc_from_ypr(yaw, pitch, roll=0.0):
-    """
-    世界座標: zが上（重力と逆向きが+）、xが前、yが左とする（右手系）
-    
-    Parameters:
-        yaw: 世界z軸回り（左を+）。左右の"首振り"
-        pitch: 世界x軸回り（下向きを+）。上下の"うなずき"
-        roll: 世界z軸回り（時計回りを+）。"ひねり" ※必要なければ0
-        
-    「世界→カメラ」の回転R_wcを以下で近似する:
-        R_wc = R_x(pitch) @ R_z(yaw) @ R_z(roll)
-    
-    ※IMU等でR_wcが直接得られるならそれを使うのが確実
-    """
-    cz, sz = np.cos(yaw), np.sin(yaw)
-    cx, sx = np.cos(pitch), np.sin(pitch)
-    cr, sr = np.cos(roll), np.sin(roll)
-    
-    Rz_yaw = np.array([[cz, -sz, 0],
-                       [sz,  cz, 0],
-                       [0,    0, 1]])
-    
-    Rx_pitch = np.array([[1,  0,   0],
-                         [0, cx, -sx],
-                         [0, sx,  cx]])
-
-    Rz_roll = np.array([[cr, -sr, 0],
-                        [sr,  cr, 0],
-                        [ 0,   0, 1]])
-
-    R_wc = Rx_pitch @ Rz_yaw @ Rz_roll
-    return R_wc
     
 def main():
     # ==== カメラ設定 ====
@@ -135,12 +140,12 @@ def main():
     cv2.namedWindow(win, cv2.WINDOW_NORMAL)
     
     # ==== 画素→オブジェクトの座標→ワールド座標 ====
-    # カメラ内部パラメータを読み込み
-    try:
-        K, dist = load_intrinsics(CALIB_FILE)
-    except Exception as e:
-        print("内部パラメータの読み込みに失敗", e)
-        return
+    # # カメラ内部パラメータを読み込み
+    # try:
+    #     K, dist = load_intrinsics(CALIB_FILE)
+    # except Exception as e:
+    #     print("内部パラメータの読み込みに失敗", e)
+    #     return
     
     # 歪み補正したフレームで検出/計算したい場合はマップを作ってもOK
     # map1, map2 = cv2.initUndistrortRectifyMap(K, dist, None, K, (WIDTH, HEIGHT), cv2.CV_32FC1)
@@ -179,20 +184,20 @@ def main():
             cx_pix, cy_pix = (x1 + x2) / 2, (y1 + y2) / 2
 
             # 交点計算：この中心画素が水平面と交差する3D点（カメラ座標系）
-            try:
-                X_cam = intersect_pixel_with_horizontal_plane(
-                    u=cx_pix, v=cy_pix, K=K, R_wc=R_wc, delta_h=delta_h
-                )
-                # X_cam は [X, Y, Z] (m)。前方Z、左右X、上下Y（関数の定義に従う）
-                print(f"[3D@cam] X={X_cam[0]:.3f} m, Y={X_cam[1]:.3f} m, Z={X_cam[2]:.3f} m")
+            # try:
+            #     X_cam = intersect_pixel_with_horizontal_plane(
+            #         u=cx_pix, v=cy_pix, K=K, R_wc=R_wc, delta_h=delta_h
+            #     )
+            #     # X_cam は [X, Y, Z] (m)。前方Z、左右X、上下Y（関数の定義に従う）
+            #     print(f"[3D@cam] X={X_cam[0]:.3f} m, Y={X_cam[1]:.3f} m, Z={X_cam[2]:.3f} m")
 
-                # 画面上に情報を描画
-                cv2.putText(frame, f"X:{X_cam[0]:.2f}m Y:{X_cam[1]:.2f}m Z:{X_cam[2]:.2f}m",
-                            (int(x1), int(y2) + 18), cv2.FONT_HERSHEY_SIMPLEX, 0.5, (0,255,255), 2)
+            #     # 画面上に情報を描画
+            #     cv2.putText(frame, f"X:{X_cam[0]:.2f}m Y:{X_cam[1]:.2f}m Z:{X_cam[2]:.2f}m",
+            #                 (int(x1), int(y2) + 18), cv2.FONT_HERSHEY_SIMPLEX, 0.5, (0,255,255), 2)
 
-            except Exception as e:
-                cv2.putText(frame, f"ray-plane err: {str(e)[:28]}",
-                            (int(x1), int(y2)+18), cv2.FONT_HERSHEY_SIMPLEX, 0.5, (0,128,255), 2)
+            # except Exception as e:
+            #     cv2.putText(frame, f"ray-plane err: {str(e)[:28]}",
+            #                 (int(x1), int(y2)+18), cv2.FONT_HERSHEY_SIMPLEX, 0.5, (0,128,255), 2)
 
             # 可視化
             cls_id = int(box.cls[0].item()) if box is not None else -1

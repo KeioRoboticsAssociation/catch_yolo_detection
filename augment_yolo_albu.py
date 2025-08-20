@@ -1,3 +1,8 @@
+"""
+回転や色彩を変えたりする
+Albumentations
+"""
+
 import os, glob, random
 from pathlib import Path
 import cv2
